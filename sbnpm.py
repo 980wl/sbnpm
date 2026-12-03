@@ -27,7 +27,7 @@ import time
 import urllib.parse
 import uuid
 
-SCRIPT_VERSION = 'v2.7'
+SCRIPT_VERSION = 'v2.8'
 BASE = Path('/etc/sbnpm')
 CFG = BASE / 'config.json'
 STATE = BASE / 'state.json'
@@ -1191,7 +1191,7 @@ def cmd_update_core(args):
         return
     if re.fullmatch(r'\d+\.\d+\.\d+', current) and tuple(map(int, current.split('.'))) > tuple(map(int, version.split('.'))):
         raise Error('本机稳定版高于上游当前标记的最新版本，已跳过降级。')
-    if not args.yes and input('更新运行中的核心会短暂中断节点连接。输入 UPDATE 确认：').strip() != 'UPDATE':
+    if not args.yes and input('更新运行中的核心会短暂中断节点连接。回车默认更新，输入 no 取消：').strip().lower() == 'no':
         print('已取消。')
         return
     with tempfile.TemporaryDirectory(prefix='.core-', dir=Path(CORE).parent) as tmp:
