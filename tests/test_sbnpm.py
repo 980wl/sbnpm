@@ -744,6 +744,23 @@ class CoreUpdateTests(unittest.TestCase):
                     sbnpm.cmd_update_core(SimpleNamespace(yes=True))
                 switch.assert_not_called()
 
+    def test_update_core_enter_defaults_to_update_no_cancels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp) / 'sing-box'
+            for answer, should_update in (('', True), ('UPDATE', True), ('no', False), ('NO', False)):
+                with self.subTest(answer=answer), \
+                     mock.patch.object(sbnpm, 'CORE', str(core)), \
+                     mock.patch.object(sbnpm, 'read_state', return_value={}), \
+                     mock.patch.object(sbnpm, 'core_version', side_effect=['1.13.0', '1.14.4']), \
+                     mock.patch.object(sbnpm, 'latest_stable_core', return_value=('1.14.4', 'url', 'hash', 'folder')), \
+                     mock.patch.object(sbnpm, 'download_core', return_value=Path(tmp) / 'new'), \
+                     mock.patch.object(sbnpm, 'run'), \
+                     mock.patch.object(sbnpm, 'switch_core') as switch, \
+                     mock.patch('builtins.input', return_value=answer), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    sbnpm.cmd_update_core(SimpleNamespace(yes=False))
+                    self.assertEqual(switch.called, should_update)
+
 
 if __name__ == '__main__':
     unittest.main()
