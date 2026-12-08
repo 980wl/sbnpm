@@ -590,8 +590,12 @@ def parse_landing_url(url: str) -> dict:
     landing = {'type': outbound_type, 'server': host, 'server_port': port}
     if parsed.username:
         landing['username'] = urllib.parse.unquote(parsed.username)
-    if parsed.password:
-        landing['password'] = urllib.parse.unquote(parsed.password)
+    raw_password = parsed.password
+    if raw_password:
+        if len(raw_password) >= 2 and raw_password.startswith("'") and raw_password.endswith("'"):
+            landing['password'] = raw_password[1:-1]
+        else:
+            landing['password'] = urllib.parse.unquote(raw_password)
     return landing
 
 
@@ -2169,7 +2173,7 @@ def main(argv=None):
     install.add_argument('--reality-port', type=int, default=8443)
     install.add_argument('--hy2-port', type=int, default=DEFAULT_HY2_PORT, help='Hysteria2 主端口（默认 55667）')
     install.add_argument('--tuic-port', type=int, default=DEFAULT_TUIC_PORT, help='TUIC 主端口（默认 55668）')
-    install.add_argument('--tuic-landing', help='TUIC 落地节点，例如 http://user:pass@1.2.3.4:1080 或 socks5://1.2.3.4:1080')
+    install.add_argument('--tuic-landing', help="TUIC 落地节点，例如 http://user:pass@1.2.3.4:1080；密码含 : ; @ 时用单引号包起来，如 http://user:'p:a;ss'@1.2.3.4:1080")
     for proto in PROTOCOLS:
         install.add_argument(f'--{proto}-extra', default='', help='备用端口，例如 30000,30100-30120')
     install.add_argument('--hop-interval', type=int, help='Hysteria2 端口跳跃间隔（秒，5–3600，默认 10）')
@@ -2211,7 +2215,7 @@ def main(argv=None):
     ports.add_argument('--hop-interval', type=int, help='Hysteria2 端口跳跃间隔（秒，5–3600）')
     ports.set_defaults(func=cmd_configure, write=True)
     landing_cmd = sub.add_parser('tuic-landing', help='设置、查看或清除 TUIC 落地节点（HTTP / SOCKS5）')
-    landing_cmd.add_argument('url', nargs='?', help='落地地址，例如 http://user:pass@1.2.3.4:1080 或 socks5://1.2.3.4:1080')
+    landing_cmd.add_argument('url', nargs='?', help="落地地址，例如 http://user:pass@1.2.3.4:1080；密码含 : ; @ 时用单引号包起来，如 http://user:'p:a;ss'@1.2.3.4:1080")
     landing_cmd.add_argument('--clear', action='store_true', help='清除 TUIC 落地节点')
     landing_cmd.set_defaults(func=cmd_tuic_landing, write=True)
     refresh = sub.add_parser('refresh-origin', help='更新 Reality 同域名 HTTPS 握手入口')

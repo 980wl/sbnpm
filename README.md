@@ -170,6 +170,9 @@ sudo sbnpm listen-mode 0.0.0.0
 sudo sbnpm tuic-landing http://user:pass@1.2.3.4:1080
 sudo sbnpm tuic-landing socks5://1.2.3.4:1080
 
+# 密码里含 : ; @ 这类字符时用单引号包起来，单引号里的内容按原样取
+sudo sbnpm tuic-landing http://user:'p:a;ss'@1.2.3.4:1080
+
 # 查看当前落地，不带地址就是查看
 sudo sbnpm tuic-landing
 
