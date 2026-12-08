@@ -78,7 +78,7 @@ Reality 主端口与备用端口不能与 HTTPS 握手入口使用同一个 TCP 
 
 ## 查看运行版本与节点二维码
 
-输入 `sb` 后，菜单顶部显示脚本版本 `v2.8` 及 systemd 主进程实际运行的 sing-box 版本。服务停止时显示「未运行」。选择 **2**，VLESS Reality、Hysteria2 和 TUIC v5 的主端口节点分别显示链接和二维码。用客户端的扫码导入功能扫描对应二维码。二维码包含与链接相同的节点凭据，在 VPS 上由 `qrencode` 生成。终端较窄时可加宽窗口；也可以复制链接导入。
+输入 `sb` 后，菜单顶部显示脚本版本 `v2.9` 及 systemd 主进程实际运行的 sing-box 版本。服务停止时显示「未运行」。选择 **2**，VLESS Reality、Hysteria2 和 TUIC v5 的主端口节点分别显示链接和二维码。用客户端的扫码导入功能扫描对应二维码。二维码包含与链接相同的节点凭据，在 VPS 上由 `qrencode` 生成。终端较窄时可加宽窗口；也可以复制链接导入。
 
 ```bash
 sudo sbnpm nodes --qr
@@ -161,6 +161,22 @@ sudo sbnpm listen-mode ::
 sudo sbnpm listen-mode 0.0.0.0
 ```
 
+## TUIC 落地节点（菜单 16 / `tuic-landing`）
+
+给 TUIC 节点加一个 HTTP 或 SOCKS5 落地：TUIC 进来的流量改走该落地出站，Reality 和 Hysteria2 仍直连，内网拦截规则保持优先。客户端链接不变，不用重新导出。设置时先走落地抓一次 example.com，抓不到就报错不保存。落地配置存 state.json，重新安装沿用，卸载清除；安装时也可用 `--tuic-landing` 直接带上。
+
+```bash
+# 设置落地（带账号密码或不带都行）
+sudo sbnpm tuic-landing http://user:pass@1.2.3.4:1080
+sudo sbnpm tuic-landing socks5://1.2.3.4:1080
+
+# 查看当前落地，不带地址就是查看
+sudo sbnpm tuic-landing
+
+# 清除落地，TUIC 恢复直连
+sudo sbnpm tuic-landing --clear
+```
+
 ## 状态与维护
 
 ```bash
@@ -176,7 +192,7 @@ sudo systemctl list-timers sbnpm-cert-sync.timer
 
 ### 原地更新 sing-box 核心
 
-在 `sb` 菜单选择 **11**，核对当前版本和上游最新稳定版，再输入 `UPDATE`。也可运行 `sudo sbnpm update-core`。更新器从官方 GitHub 发布页获取 Linux amd64 或 arm64 构建，校验 SHA-256 和二进制版本，再用新核心检查当前配置。切换后会检查运行中的服务。启动或握手检查失败时，自动切回原核心。更新期间运行中的节点会短暂断开，节点配置和证书继续使用现有文件。未登录调 GitHub API 每小时只有 60 次配额，共享出口 IP 容易撞上限；设置 `GITHUB_TOKEN` 环境变量后，查最新版时会带上它（只发给 api.github.com），配额更高。
+在 `sb` 菜单选择 **11**，核对当前版本和上游最新稳定版，直接回车就更新，输入 `no` 取消。也可运行 `sudo sbnpm update-core`。更新器从官方 GitHub 发布页获取 Linux amd64 或 arm64 构建，校验 SHA-256 和二进制版本，再用新核心检查当前配置。切换后会检查运行中的服务。启动或握手检查失败时，自动切回原核心。更新期间运行中的节点会短暂断开，节点配置和证书继续使用现有文件。未登录调 GitHub API 每小时只有 60 次配额，共享出口 IP 容易撞上限；设置 `GITHUB_TOKEN` 环境变量后，查最新版时会带上它（只发给 api.github.com），配额更高。
 
 如果现有菜单缺少运行版本或节点二维码，解压新版 ZIP 并进入 `sbnpm` 目录，执行以下命令。
 

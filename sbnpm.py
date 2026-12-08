@@ -27,7 +27,7 @@ import time
 import urllib.parse
 import uuid
 
-SCRIPT_VERSION = 'v2.8'
+SCRIPT_VERSION = 'v2.9'
 BASE = Path('/etc/sbnpm')
 CFG = BASE / 'config.json'
 STATE = BASE / 'state.json'
@@ -568,6 +568,66 @@ def resolve_node_name(args, old: dict | None = None) -> str:
     return DEFAULT_NODE_NAME
 
 
+def parse_landing_url(url: str) -> dict:
+    raw = (url or '').strip()
+    parsed = urllib.parse.urlparse(raw)
+    scheme = parsed.scheme.lower()
+    if scheme == 'http':
+        outbound_type = 'http'
+    elif scheme in ('socks', 'socks5'):
+        outbound_type = 'socks'
+    else:
+        raise Error('落地地址须以 http:// 或 socks5:// 开头。')
+    if parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+        raise Error('落地地址不要带路径或参数，例如 http://127.0.0.1:1080。')
+    host = (parsed.hostname or '').strip()
+    try:
+        port = parsed.port
+    except ValueError:
+        raise Error('落地端口须在 1–65535 之间。') from None
+    if not host or port is None:
+        raise Error('落地地址须包含主机和端口，例如 http://127.0.0.1:1080。')
+    landing = {'type': outbound_type, 'server': host, 'server_port': port}
+    if parsed.username:
+        landing['username'] = urllib.parse.unquote(parsed.username)
+    if parsed.password:
+        landing['password'] = urllib.parse.unquote(parsed.password)
+    return landing
+
+
+def landing_display(landing: dict) -> str:
+    return f"{landing['type']}://{landing['server']}:{landing['server_port']}"
+
+
+def landing_outbound(landing: dict) -> dict:
+    outbound = {'type': landing['type'], 'tag': 'landing', 'server': landing['server'],
+                'server_port': landing['server_port']}
+    if landing['type'] == 'socks':
+        outbound['version'] = '5'
+    if landing.get('username'):
+        outbound['username'] = landing['username']
+    if landing.get('password'):
+        outbound['password'] = landing['password']
+    return outbound
+
+
+def verify_landing(landing: dict):
+    scheme = 'http' if landing['type'] == 'http' else 'socks5'
+    host = landing['server']
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
+    auth = ''
+    if landing.get('username'):
+        auth = (urllib.parse.quote(landing['username'], safe='') + ':'
+                + urllib.parse.quote(landing.get('password', ''), safe='') + '@')
+    proxy_url = f"{scheme}://{auth}{host}:{landing['server_port']}"
+    result = run(['curl', '-q', '--fail', '--silent', '--show-error', '--location',
+                  '--proto', '=https', '--connect-timeout', '10', '--max-time', '20',
+                  '--proxy', proxy_url, 'https://example.com/'], check=False, timeout=25)
+    if result.returncode != 0 or 'Example Domain' not in result.stdout:
+        raise Error('落地节点验证失败：走该节点抓不到 example.com，请检查地址、端口和账号密码。')
+
+
 def validate_bandwidth_mbps(mbps: int, label: str = '带宽') -> int:
     if isinstance(mbps, bool) or not isinstance(mbps, int) or not (0 <= mbps <= 10000):
         raise Error(f'{label}必须在 0–10000 Mbps 之间（0 表示不限速并启用自适应 BBR）。')
@@ -826,13 +886,19 @@ def make_config(s: dict) -> dict:
         # Server inbound up_mbps is server send (client download), down_mbps is server recv (client upload)
         hy2_in['up_mbps'] = int(s['hy2_down_mbps'])
         hy2_in['down_mbps'] = int(s['hy2_up_mbps'])
+    outbounds = [{'type': 'direct', 'tag': 'direct'}, {'type': 'block', 'tag': 'block'}]
+    rules = [{'ip_is_private': True, 'outbound': 'block'}]
+    landing = s.get('tuic_landing')
+    if landing:
+        outbounds.append(landing_outbound(landing))
+        rules.append({'inbound': 'tuic-v5', 'outbound': 'landing'})
     return {
         'dns': {'servers': dns_servers, 'final': 'system'},
         'log': {'level': 'warn', 'timestamp': True},
         'inbounds': [vless_in, hy2_in, tuic_in],
-        'outbounds': [{'type': 'direct', 'tag': 'direct'}, {'type': 'block', 'tag': 'block'}],
+        'outbounds': outbounds,
         'route': {
-            'rules': [{'ip_is_private': True, 'outbound': 'block'}],
+            'rules': rules,
             'final': 'direct',
             'default_domain_resolver': 'system',
         },
@@ -1393,6 +1459,13 @@ def cmd_reinstall(args):
     }
     if not getattr(args, 'no_bbr', False):
         s['bbr'] = enable_system_bbr()
+    landing_arg = getattr(args, 'tuic_landing', None)
+    if landing_arg:
+        landing = parse_landing_url(landing_arg)
+        verify_landing(landing)
+        s['tuic_landing'] = landing
+    elif old and old.get('tuic_landing'):
+        s['tuic_landing'] = old['tuic_landing']
     cert_mode = getattr(args, 'cert_mode', 'auto')
     cert, key, source = choose_source(cert_mode, domain, npms, email)
     s['origin'] = select_origin(args, domain, npms, source)
@@ -1486,6 +1559,11 @@ def cmd_install(args):
          'reality_sni': domain}
     if not getattr(args, 'no_bbr', False):
         s['bbr'] = enable_system_bbr()
+    landing_arg = getattr(args, 'tuic_landing', None)
+    if landing_arg:
+        landing = parse_landing_url(landing_arg)
+        verify_landing(landing)
+        s['tuic_landing'] = landing
     cert, key, source = choose_source(args.cert_mode, domain, npms, args.email)
     s['origin'] = select_origin(args, domain, npms, source)
     check_port_plan(s, containers=containers)
@@ -1718,6 +1796,32 @@ def write_hop_profile(s: dict):
         path.unlink(missing_ok=True)
 
 
+def cmd_tuic_landing(args):
+    old = read_state()
+    if getattr(args, 'clear', False) or (args.url is not None and not args.url.strip()):
+        if 'tuic_landing' not in old:
+            print('TUIC 落地节点本来就没设置。')
+            return
+        s = {k: v for k, v in old.items() if k != 'tuic_landing'}
+        activate(s, old)
+        print('已清除 TUIC 落地节点，TUIC 流量恢复直连。')
+        return
+    if args.url is None:
+        landing = old.get('tuic_landing')
+        if landing:
+            print(f'当前 TUIC 落地节点：{landing_display(landing)}')
+        else:
+            print('当前 TUIC 未设置落地节点，流量直连。')
+        return
+    landing = parse_landing_url(args.url)
+    verify_landing(landing)
+    if old.get('tuic_landing') == landing:
+        print('TUIC 落地节点无变化。')
+        return
+    activate({**old, 'tuic_landing': landing}, old)
+    print(f'TUIC 落地节点已设置为 {landing_display(landing)}，TUIC 流量改走该节点。')
+
+
 def cmd_hop_profile(args):
     s = read_state()
     ports = hopping_ports(s)
@@ -1783,6 +1887,7 @@ def cmd_menu():
         '13': ('晚高峰 UDP 抗 QoS 优化（Salamander 混淆 / Brutal 带宽 / 随机高频跳跃）', None),
         '14': ('重新安装（可选沿用原域名或更换新域名）', None),
         '15': ('切换监听模式（IPv4+IPv6 双栈 :: / 仅 IPv4 单栈 0.0.0.0）', None),
+        '16': ('TUIC 落地节点设置（HTTP / SOCKS5）', None),
     }
     while True:
         print(f'\n=== sbnpm 设置 {SCRIPT_VERSION} ===')
@@ -1861,6 +1966,18 @@ def cmd_menu():
                 mode_map = {'1': '::', '2': '0.0.0.0', '3': 'auto'}
                 if mode_op in mode_map:
                     main(['listen-mode', mode_map[mode_op]])
+                continue
+            if picked == '16':
+                cur = read_state().get('tuic_landing')
+                if cur:
+                    print(f"当前 TUIC 落地节点：{landing_display(cur)}")
+                else:
+                    print('当前 TUIC 未设置落地节点，流量直连。')
+                url = input('落地地址（http:// 或 socks5://，回车清除）：').strip()
+                if not url:
+                    main(['tuic-landing', '--clear'])
+                else:
+                    main(['tuic-landing', url])
                 continue
             args = menu[picked][1]
             if args == ['remove']:
@@ -2052,6 +2169,7 @@ def main(argv=None):
     install.add_argument('--reality-port', type=int, default=8443)
     install.add_argument('--hy2-port', type=int, default=DEFAULT_HY2_PORT, help='Hysteria2 主端口（默认 55667）')
     install.add_argument('--tuic-port', type=int, default=DEFAULT_TUIC_PORT, help='TUIC 主端口（默认 55668）')
+    install.add_argument('--tuic-landing', help='TUIC 落地节点，例如 http://user:pass@1.2.3.4:1080 或 socks5://1.2.3.4:1080')
     for proto in PROTOCOLS:
         install.add_argument(f'--{proto}-extra', default='', help='备用端口，例如 30000,30100-30120')
     install.add_argument('--hop-interval', type=int, help='Hysteria2 端口跳跃间隔（秒，5–3600，默认 10）')
@@ -2072,6 +2190,7 @@ def main(argv=None):
     reinstall.add_argument('--reality-port', type=int, help='Reality 主端口（默认沿用现有或 8443）')
     reinstall.add_argument('--hy2-port', type=int, help='Hysteria2 主端口（默认沿用现有或 55667）')
     reinstall.add_argument('--tuic-port', type=int, help='TUIC 主端口（默认沿用现有或 55668）')
+    reinstall.add_argument('--tuic-landing', help='TUIC 落地节点，例如 http://user:pass@1.2.3.4:1080 或 socks5://1.2.3.4:1080（不填则沿用现有）')
     for proto in PROTOCOLS:
         reinstall.add_argument(f'--{proto}-extra', default='', help='备用端口，例如 30000,30100-30120')
     reinstall.add_argument('--hop-interval', type=int, help='Hysteria2 端口跳跃间隔（秒，5–3600）')
@@ -2091,6 +2210,10 @@ def main(argv=None):
     extras.add_argument('--add', help='添加备用端口')
     ports.add_argument('--hop-interval', type=int, help='Hysteria2 端口跳跃间隔（秒，5–3600）')
     ports.set_defaults(func=cmd_configure, write=True)
+    landing_cmd = sub.add_parser('tuic-landing', help='设置、查看或清除 TUIC 落地节点（HTTP / SOCKS5）')
+    landing_cmd.add_argument('url', nargs='?', help='落地地址，例如 http://user:pass@1.2.3.4:1080 或 socks5://1.2.3.4:1080')
+    landing_cmd.add_argument('--clear', action='store_true', help='清除 TUIC 落地节点')
+    landing_cmd.set_defaults(func=cmd_tuic_landing, write=True)
     refresh = sub.add_parser('refresh-origin', help='更新 Reality 同域名 HTTPS 握手入口')
     origin_args(refresh)
     refresh.set_defaults(func=cmd_origin_refresh, write=True)
