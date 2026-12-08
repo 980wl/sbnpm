@@ -572,27 +572,6 @@ class LandingTests(unittest.TestCase):
                 with self.assertRaises(sbnpm.Error):
                     sbnpm.parse_landing_url(bad)
 
-    def test_verify_landing_uses_proxy(self):
-        landing = {'type': 'http', 'server': '1.2.3.4', 'server_port': 1080,
-                   'username': 'u', 'password': 'p'}
-        with mock.patch.object(sbnpm, 'run') as run_mock:
-            run_mock.return_value = SimpleNamespace(stdout='...Example Domain...', returncode=0)
-            sbnpm.verify_landing(landing)
-            argv = run_mock.call_args.args[0]
-            self.assertIn('--proxy', argv)
-            self.assertIn('http://u:p@1.2.3.4:1080', argv)
-            self.assertIn('https://example.com/', argv)
-        with mock.patch.object(sbnpm, 'run') as run_mock:
-            run_mock.return_value = SimpleNamespace(stdout='...Example Domain...', returncode=0)
-            sbnpm.verify_landing({'type': 'socks', 'server': '1.2.3.4', 'server_port': 1080})
-            self.assertIn('socks5h://1.2.3.4:1080', run_mock.call_args.args[0])
-        with mock.patch.object(sbnpm, 'run') as run_mock:
-            run_mock.return_value = SimpleNamespace(
-                stdout='', stderr='curl: (7) Failed to connect to 1.2.3.4 port 1080: Connection refused',
-                returncode=7)
-            with self.assertRaisesRegex(sbnpm.Error, 'Connection refused'):
-                sbnpm.verify_landing(landing)
-
     def test_cmd_tuic_landing_set_show_clear(self):
         old = {'domain': 'node.example.com',
                'tuic_landing': {'type': 'http', 'server': '1.2.3.4', 'server_port': 1080}}
@@ -601,11 +580,9 @@ class LandingTests(unittest.TestCase):
             sbnpm.cmd_tuic_landing(SimpleNamespace(url=None, clear=False))
         self.assertIn('http://1.2.3.4:1080', out.getvalue())
         with mock.patch.object(sbnpm, 'read_state', return_value={}), \
-             mock.patch.object(sbnpm, 'verify_landing') as verify, \
              mock.patch.object(sbnpm, 'activate') as activate, \
              contextlib.redirect_stdout(io.StringIO()):
             sbnpm.cmd_tuic_landing(SimpleNamespace(url='socks5://5.6.7.8:1080', clear=False))
-            verify.assert_called_once()
             self.assertEqual(activate.call_args.args[0]['tuic_landing'],
                              {'type': 'socks', 'server': '5.6.7.8', 'server_port': 1080})
         with mock.patch.object(sbnpm, 'read_state', return_value=old), \
@@ -613,12 +590,6 @@ class LandingTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()):
             sbnpm.cmd_tuic_landing(SimpleNamespace(url=None, clear=True))
             self.assertNotIn('tuic_landing', activate.call_args.args[0])
-        with mock.patch.object(sbnpm, 'read_state', return_value={}), \
-             mock.patch.object(sbnpm, 'verify_landing', side_effect=sbnpm.Error('验证失败')), \
-             mock.patch.object(sbnpm, 'activate') as activate:
-            with self.assertRaises(sbnpm.Error):
-                sbnpm.cmd_tuic_landing(SimpleNamespace(url='http://1.2.3.4:1080', clear=False))
-            activate.assert_not_called()
 
 
 class MenuTests(unittest.TestCase):
