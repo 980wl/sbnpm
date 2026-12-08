@@ -163,7 +163,7 @@ sudo sbnpm listen-mode 0.0.0.0
 
 ## TUIC 落地节点（菜单 16 / `tuic-landing`）
 
-给 TUIC 节点加一个 HTTP 或 SOCKS5 落地：TUIC 进来的流量改走该落地出站，Reality 和 Hysteria2 仍直连，内网拦截规则保持优先。客户端链接不变，不用重新导出。设置时先走落地抓一次 example.com，抓不到就报错不保存。落地配置存 state.json，重新安装沿用，卸载清除；安装时也可用 `--tuic-landing` 直接带上。
+给 TUIC 节点加一个 HTTP 或 SOCKS5 落地：TUIC 进来的流量改走该落地出站，Reality 和 Hysteria2 仍直连，内网拦截规则保持优先。客户端链接不变，不用重新导出。设置时只校验地址格式，不联网验证，直接保存；落地不通时 TUIC 流量会直接失败，不再提示。落地配置存 state.json，重新安装沿用，卸载清除；安装时也可用 `--tuic-landing` 直接带上。
 
 ```bash
 # 设置落地（带账号密码或不带都行）

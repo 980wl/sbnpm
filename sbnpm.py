@@ -615,25 +615,6 @@ def landing_outbound(landing: dict) -> dict:
     return outbound
 
 
-def verify_landing(landing: dict):
-    scheme = 'http' if landing['type'] == 'http' else 'socks5h'
-    host = landing['server']
-    if ':' in host and not host.startswith('['):
-        host = f'[{host}]'
-    auth = ''
-    if landing.get('username'):
-        auth = (urllib.parse.quote(landing['username'], safe='') + ':'
-                + urllib.parse.quote(landing.get('password', ''), safe='') + '@')
-    proxy_url = f"{scheme}://{auth}{host}:{landing['server_port']}"
-    result = run(['curl', '-q', '--fail', '--silent', '--show-error', '--location',
-                  '--proto', '=https', '--connect-timeout', '10', '--max-time', '20',
-                  '--proxy', proxy_url, 'https://example.com/'], check=False, timeout=25)
-    if result.returncode != 0 or 'Example Domain' not in result.stdout:
-        detail = (getattr(result, 'stderr', '') or '').strip().splitlines()
-        reason = detail[-1] if detail else f'curl 退出码 {result.returncode}'
-        raise Error(f'落地节点验证失败：走该节点抓不到 example.com，请检查地址、端口和账号密码。（{reason}）')
-
-
 def validate_bandwidth_mbps(mbps: int, label: str = '带宽') -> int:
     if isinstance(mbps, bool) or not isinstance(mbps, int) or not (0 <= mbps <= 10000):
         raise Error(f'{label}必须在 0–10000 Mbps 之间（0 表示不限速并启用自适应 BBR）。')
@@ -1468,7 +1449,6 @@ def cmd_reinstall(args):
     landing_arg = getattr(args, 'tuic_landing', None)
     if landing_arg:
         landing = parse_landing_url(landing_arg)
-        verify_landing(landing)
         s['tuic_landing'] = landing
     elif old and old.get('tuic_landing'):
         s['tuic_landing'] = old['tuic_landing']
@@ -1568,7 +1548,6 @@ def cmd_install(args):
     landing_arg = getattr(args, 'tuic_landing', None)
     if landing_arg:
         landing = parse_landing_url(landing_arg)
-        verify_landing(landing)
         s['tuic_landing'] = landing
     cert, key, source = choose_source(args.cert_mode, domain, npms, args.email)
     s['origin'] = select_origin(args, domain, npms, source)
@@ -1820,7 +1799,6 @@ def cmd_tuic_landing(args):
             print('当前 TUIC 未设置落地节点，流量直连。')
         return
     landing = parse_landing_url(args.url)
-    verify_landing(landing)
     if old.get('tuic_landing') == landing:
         print('TUIC 落地节点无变化。')
         return
