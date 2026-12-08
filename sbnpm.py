@@ -1979,7 +1979,7 @@ def cmd_menu():
                     print(f"当前 TUIC 落地节点：{landing_display(cur)}")
                 else:
                     print('当前 TUIC 未设置落地节点，流量直连。')
-                url = input('落地地址（http:// 或 socks5://，回车清除）：').strip()
+                url = input('落地地址（例如 socks5://用户名:密码@1.2.3.4:1080，密码含 : ; @ 时用单引号包起来，回车清除）：').strip()
                 if not url:
                     main(['tuic-landing', '--clear'])
                 else:
