@@ -616,7 +616,7 @@ def landing_outbound(landing: dict) -> dict:
 
 
 def verify_landing(landing: dict):
-    scheme = 'http' if landing['type'] == 'http' else 'socks5'
+    scheme = 'http' if landing['type'] == 'http' else 'socks5h'
     host = landing['server']
     if ':' in host and not host.startswith('['):
         host = f'[{host}]'
@@ -629,7 +629,9 @@ def verify_landing(landing: dict):
                   '--proto', '=https', '--connect-timeout', '10', '--max-time', '20',
                   '--proxy', proxy_url, 'https://example.com/'], check=False, timeout=25)
     if result.returncode != 0 or 'Example Domain' not in result.stdout:
-        raise Error('落地节点验证失败：走该节点抓不到 example.com，请检查地址、端口和账号密码。')
+        detail = (getattr(result, 'stderr', '') or '').strip().splitlines()
+        reason = detail[-1] if detail else f'curl 退出码 {result.returncode}'
+        raise Error(f'落地节点验证失败：走该节点抓不到 example.com，请检查地址、端口和账号密码。（{reason}）')
 
 
 def validate_bandwidth_mbps(mbps: int, label: str = '带宽') -> int:
