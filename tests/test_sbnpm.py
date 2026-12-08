@@ -561,6 +561,11 @@ class LandingTests(unittest.TestCase):
                          {'type': 'socks', 'server': 'host.example.com', 'server_port': 1080,
                           'username': 'user'})
         self.assertEqual(sbnpm.parse_landing_url('http://user:p%40ss@1.2.3.4:1080')['password'], 'p@ss')
+        self.assertEqual(sbnpm.parse_landing_url("http://user:'p:a;ss'@1.2.3.4:1080"),
+                         {'type': 'http', 'server': '1.2.3.4', 'server_port': 1080,
+                          'username': 'user', 'password': 'p:a;ss'})
+        self.assertEqual(sbnpm.parse_landing_url("http://user:'p@ss'@1.2.3.4:1080")['password'], 'p@ss')
+        self.assertEqual(sbnpm.parse_landing_url("http://user:'p%40ss'@1.2.3.4:1080")['password'], 'p%40ss')
         for bad in ('ftp://1.2.3.4:1080', 'http://1.2.3.4', 'http://1.2.3.4:99999',
                     'http://1.2.3.4:1080/path', ''):
             with self.subTest(url=bad):
