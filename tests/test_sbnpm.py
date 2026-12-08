@@ -583,8 +583,14 @@ class LandingTests(unittest.TestCase):
             self.assertIn('http://u:p@1.2.3.4:1080', argv)
             self.assertIn('https://example.com/', argv)
         with mock.patch.object(sbnpm, 'run') as run_mock:
-            run_mock.return_value = SimpleNamespace(stdout='', returncode=22)
-            with self.assertRaisesRegex(sbnpm.Error, '验证失败'):
+            run_mock.return_value = SimpleNamespace(stdout='...Example Domain...', returncode=0)
+            sbnpm.verify_landing({'type': 'socks', 'server': '1.2.3.4', 'server_port': 1080})
+            self.assertIn('socks5h://1.2.3.4:1080', run_mock.call_args.args[0])
+        with mock.patch.object(sbnpm, 'run') as run_mock:
+            run_mock.return_value = SimpleNamespace(
+                stdout='', stderr='curl: (7) Failed to connect to 1.2.3.4 port 1080: Connection refused',
+                returncode=7)
+            with self.assertRaisesRegex(sbnpm.Error, 'Connection refused'):
                 sbnpm.verify_landing(landing)
 
     def test_cmd_tuic_landing_set_show_clear(self):
