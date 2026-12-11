@@ -592,6 +592,76 @@ class LandingTests(unittest.TestCase):
             self.assertNotIn('tuic_landing', activate.call_args.args[0])
 
 
+class HttpProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.s = {
+            'domain': 'node.example.com', 'listen': '::',
+            'ports': {'reality': 8443, 'hy2': 55667, 'tuic': 55668},
+            'uuid': '12345678-1234-1234-1234-123456789abc',
+            'tuic_uuid': '87654321-4321-4321-4321-cba987654321',
+            'reality_private': 'private', 'reality_public': 'public',
+            'reality_sni': 'www.microsoft.com', 'short_id': '0123456789abcdef',
+            'hy2_password': 'hy-secret', 'tuic_password': 'tuic-secret'}
+
+    def test_make_config_http_inbound(self):
+        proxy = {'port': 55669, 'username': 'sbnpm', 'password': 'pw'}
+        conf = sbnpm.make_config({**self.s, 'http_proxy': proxy})
+        self.assertEqual([x['type'] for x in conf['inbounds']],
+                         ['vless', 'hysteria2', 'tuic', 'http'])
+        http_in = conf['inbounds'][-1]
+        self.assertEqual(http_in['listen_port'], 55669)
+        self.assertEqual(http_in['users'], [{'username': 'sbnpm', 'password': 'pw'}])
+        plain = sbnpm.make_config(self.s)
+        self.assertEqual([x['type'] for x in plain['inbounds']],
+                         ['vless', 'hysteria2', 'tuic'])
+
+    def test_port_plan_http_proxy(self):
+        proxy = {'port': 55669, 'username': 'sbnpm', 'password': 'pw'}
+        plan = sbnpm.port_plan({**self.s, 'http_proxy': proxy})
+        self.assertIn(55669, plan['tcp'])
+        with self.assertRaises(sbnpm.Error):
+            sbnpm.port_plan({**self.s, 'http_proxy': {**proxy, 'port': 8443}})
+        with self.assertRaises(sbnpm.Error):
+            sbnpm.port_plan({**self.s, 'http_proxy': {**proxy, 'port': 80}})
+
+    def test_cmd_http_proxy_enable_show_regen_disable(self):
+        base = {'domain': 'node.example.com'}
+        with mock.patch.object(sbnpm, 'read_state', return_value=base), \
+             mock.patch.object(sbnpm, 'check_port_plan'), \
+             mock.patch.object(sbnpm, 'activate') as activate, \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            sbnpm.cmd_http_proxy(SimpleNamespace(enable=True, disable=False, regen=False, port=None))
+        proxy = activate.call_args.args[0]['http_proxy']
+        self.assertEqual(proxy['port'], sbnpm.DEFAULT_HTTP_PROXY_PORT)
+        self.assertEqual(proxy['username'], 'sbnpm')
+        self.assertEqual(len(proxy['password']), 24)
+        self.assertIn(f"http://sbnpm:{proxy['password']}@node.example.com:55669", out.getvalue())
+        state = {**base, 'http_proxy': proxy}
+        with mock.patch.object(sbnpm, 'read_state', return_value=state), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            sbnpm.cmd_http_proxy(SimpleNamespace(enable=False, disable=False, regen=False, port=None))
+        self.assertIn('http://sbnpm:', out.getvalue())
+        with mock.patch.object(sbnpm, 'read_state', return_value=state), \
+             mock.patch.object(sbnpm, 'activate') as activate, \
+             contextlib.redirect_stdout(io.StringIO()):
+            sbnpm.cmd_http_proxy(SimpleNamespace(enable=False, disable=False, regen=True, port=None))
+        self.assertNotEqual(activate.call_args.args[0]['http_proxy']['password'], proxy['password'])
+        with mock.patch.object(sbnpm, 'read_state', return_value=state), \
+             mock.patch.object(sbnpm, 'activate') as activate, \
+             contextlib.redirect_stdout(io.StringIO()):
+            sbnpm.cmd_http_proxy(SimpleNamespace(enable=False, disable=True, regen=False, port=None))
+        self.assertNotIn('http_proxy', activate.call_args.args[0])
+        with mock.patch.object(sbnpm, 'read_state', return_value=base), \
+             mock.patch.object(sbnpm, 'activate') as activate, \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            sbnpm.cmd_http_proxy(SimpleNamespace(enable=False, disable=True, regen=False, port=None))
+        self.assertIn('本来就没生成', out.getvalue())
+        activate.assert_not_called()
+        with mock.patch.object(sbnpm, 'read_state', return_value=base):
+            with self.assertRaises(sbnpm.Error):
+                sbnpm.cmd_http_proxy(SimpleNamespace(enable=True, disable=False, regen=False, port=80))
+
+
 class MenuTests(unittest.TestCase):
     def test_running_core_version_uses_proc_executable(self):
         with mock.patch.object(sbnpm, 'run', side_effect=[
