@@ -27,7 +27,7 @@ import time
 import urllib.parse
 import uuid
 
-SCRIPT_VERSION = 'v2.9'
+SCRIPT_VERSION = 'v2.10'
 BASE = Path('/etc/sbnpm')
 CFG = BASE / 'config.json'
 STATE = BASE / 'state.json'
@@ -54,6 +54,8 @@ MAX_HOP_INTERVAL = 3600
 DEFAULT_NODE_NAME = 'sbnpm'
 DEFAULT_HY2_PORT = 55667
 DEFAULT_TUIC_PORT = 55668
+DEFAULT_HTTP_PROXY_PORT = 55669
+HTTP_PROXY_USERNAME = 'sbnpm'
 INSTALL_HY2_HOP_RANGE = (56000, 60000)
 INSTALL_HOP_INTERVAL = 10
 NFT_TABLE = 'sbnpm_ports'
@@ -661,6 +663,14 @@ def port_plan(s: dict) -> dict[str, set[int]]:
         if occupied:
             raise Error(f'{transport.upper()} {min(occupied)} 同时分配给两个协议。')
         plan[transport].update(extras | {main})
+    http_proxy = s.get('http_proxy')
+    if http_proxy:
+        port = http_proxy['port']
+        if not 1024 <= port <= 65535:
+            raise Error('HTTP 代理端口必须在 1024–65535。')
+        if port in plan['tcp']:
+            raise Error(f'TCP {port} 同时分配给两个协议。')
+        plan['tcp'].add(port)
     if origin and origin['port'] in plan['tcp']:
         raise Error(f"Reality 节点端口与 HTTPS 握手入口 TCP {origin['port']} 冲突。")
     return plan
@@ -672,6 +682,8 @@ def check_port_plan(s: dict, old=None, *, containers=None):
     if old and active(SERVICE):
         for proto, transport in PROTOCOLS.items():
             previous[transport].add(old['ports'][proto])
+        if old.get('http_proxy'):
+            previous['tcp'].add(old['http_proxy']['port'])
     if containers is None:
         containers = docker_containers()
     for container in containers:
@@ -879,10 +891,18 @@ def make_config(s: dict) -> dict:
     if landing:
         outbounds.append(landing_outbound(landing))
         rules.append({'inbound': 'tuic-v5', 'outbound': 'landing'})
+    inbounds = [vless_in, hy2_in, tuic_in]
+    http_proxy = s.get('http_proxy')
+    if http_proxy:
+        inbounds.append({
+            'type': 'http', 'tag': 'http-proxy', 'listen': s['listen'],
+            'listen_port': http_proxy['port'],
+            'users': [{'username': http_proxy['username'], 'password': http_proxy['password']}],
+        })
     return {
         'dns': {'servers': dns_servers, 'final': 'system'},
         'log': {'level': 'warn', 'timestamp': True},
-        'inbounds': [vless_in, hy2_in, tuic_in],
+        'inbounds': inbounds,
         'outbounds': outbounds,
         'route': {
             'rules': rules,
@@ -1452,6 +1472,8 @@ def cmd_reinstall(args):
         s['tuic_landing'] = landing
     elif old and old.get('tuic_landing'):
         s['tuic_landing'] = old['tuic_landing']
+    if old and old.get('http_proxy'):
+        s['http_proxy'] = old['http_proxy']
     cert_mode = getattr(args, 'cert_mode', 'auto')
     cert, key, source = choose_source(cert_mode, domain, npms, email)
     s['origin'] = select_origin(args, domain, npms, source)
@@ -1700,6 +1722,8 @@ def show_ports(s):
         print(f'Hysteria2 跳跃间隔：{hop_str}，客户端配置：{BASE / HOP_PROFILE_NAME}')
     if s.get('hy2_obfs') or (s.get('hy2_up_mbps') and s.get('hy2_down_mbps')):
         show_udp_profile(s)
+    if s.get('http_proxy'):
+        print(f'http    TCP 主端口 {s["http_proxy"]["port"]}（HTTP 代理，菜单 17 查看连接信息）')
 
 
 def print_qr(qrencode: str, link: str, label: str):
@@ -1806,6 +1830,53 @@ def cmd_tuic_landing(args):
     print(f'TUIC 落地节点已设置为 {landing_display(landing)}，TUIC 流量改走该节点。')
 
 
+def http_proxy_url(s: dict) -> str:
+    proxy = s['http_proxy']
+    return (f"http://{proxy['username']}:"
+            f"{urllib.parse.quote(proxy['password'], safe='')}@{s['domain']}:{proxy['port']}")
+
+
+def cmd_http_proxy(args):
+    old = read_state()
+    current = old.get('http_proxy')
+    if getattr(args, 'disable', False):
+        if not current:
+            print('HTTP 代理本来就没生成。')
+            return
+        s = {k: v for k, v in old.items() if k != 'http_proxy'}
+        activate(s, old)
+        print('已关闭 HTTP 代理。')
+        return
+    if getattr(args, 'regen', False):
+        if not current:
+            raise Error('HTTP 代理尚未生成，先用菜单 17 或 http-proxy --enable 生成。')
+        proxy = {**current, 'password': secrets.token_urlsafe(18)}
+        s = {**old, 'http_proxy': proxy}
+        activate(s, old)
+        print(f'HTTP 代理密码已重生成：{http_proxy_url(s)}')
+        return
+    if getattr(args, 'enable', False):
+        port = args.port if getattr(args, 'port', None) is not None else (
+            current['port'] if current else DEFAULT_HTTP_PROXY_PORT)
+        if not 1024 <= port <= 65535:
+            raise Error('HTTP 代理端口必须在 1024–65535。')
+        if current and current['port'] == port:
+            print(f'HTTP 代理已生成：{http_proxy_url(old)}')
+            return
+        proxy = {'port': port, 'username': HTTP_PROXY_USERNAME,
+                 'password': current['password'] if current else secrets.token_urlsafe(18)}
+        s = {**old, 'http_proxy': proxy}
+        check_port_plan(s, old)
+        activate(s, old)
+        print(f'HTTP 代理已生成：{http_proxy_url(s)}')
+        print('记得在防火墙/安全组放行该 TCP 端口。账号密码是明文传输，不要外泄。')
+        return
+    if current:
+        print(f'当前 HTTP 代理：{http_proxy_url(old)}')
+    else:
+        print('HTTP 代理尚未生成。用菜单 17 或 http-proxy --enable 生成。')
+
+
 def cmd_hop_profile(args):
     s = read_state()
     ports = hopping_ports(s)
@@ -1872,6 +1943,7 @@ def cmd_menu():
         '14': ('重新安装（可选沿用原域名或更换新域名）', None),
         '15': ('切换监听模式（IPv4+IPv6 双栈 :: / 仅 IPv4 单栈 0.0.0.0）', None),
         '16': ('TUIC 落地节点设置（HTTP / SOCKS5）', None),
+        '17': ('生成 HTTP 代理（账号密码认证）', None),
     }
     while True:
         print(f'\n=== sbnpm 设置 {SCRIPT_VERSION} ===')
@@ -1962,6 +2034,33 @@ def cmd_menu():
                     main(['tuic-landing', '--clear'])
                 else:
                     main(['tuic-landing', url])
+                continue
+            if picked == '17':
+                state = read_state()
+                cur = state.get('http_proxy')
+                if not cur:
+                    print('HTTP 代理尚未生成。')
+                    port_in = input(f'端口（回车默认 {DEFAULT_HTTP_PROXY_PORT}）：').strip()
+                    if port_in and not port_in.isdecimal():
+                        print('请输入数字端口。')
+                        continue
+                    cmd = ['http-proxy', '--enable']
+                    if port_in:
+                        cmd.extend(['--port', port_in])
+                    main(cmd)
+                else:
+                    print(f'当前 HTTP 代理：{http_proxy_url(state)}')
+                    op = input('[1] 重生成密码  [2] 改端口  [3] 关闭  [回车] 返回：').strip()
+                    if op == '1':
+                        main(['http-proxy', '--regen'])
+                    elif op == '2':
+                        port_in = input('新端口：').strip()
+                        if not port_in.isdecimal():
+                            print('请输入数字端口。')
+                            continue
+                        main(['http-proxy', '--enable', '--port', port_in])
+                    elif op == '3':
+                        main(['http-proxy', '--disable'])
                 continue
             args = menu[picked][1]
             if args == ['remove']:
@@ -2198,6 +2297,12 @@ def main(argv=None):
     landing_cmd.add_argument('url', nargs='?', help="落地地址，例如 http://user:pass@1.2.3.4:1080；密码含 : ; @ 时用单引号包起来，如 http://user:'p:a;ss'@1.2.3.4:1080")
     landing_cmd.add_argument('--clear', action='store_true', help='清除 TUIC 落地节点')
     landing_cmd.set_defaults(func=cmd_tuic_landing, write=True)
+    http_cmd = sub.add_parser('http-proxy', help='生成、查看或关闭 HTTP 代理（账号密码认证）')
+    http_cmd.add_argument('--enable', action='store_true', help='生成 HTTP 代理（已生成时可配合 --port 改端口）')
+    http_cmd.add_argument('--port', type=int, help=f'HTTP 代理端口（默认 {DEFAULT_HTTP_PROXY_PORT}）')
+    http_cmd.add_argument('--regen', action='store_true', help='重生成 HTTP 代理密码')
+    http_cmd.add_argument('--disable', action='store_true', help='关闭 HTTP 代理')
+    http_cmd.set_defaults(func=cmd_http_proxy, write=True)
     refresh = sub.add_parser('refresh-origin', help='更新 Reality 同域名 HTTPS 握手入口')
     origin_args(refresh)
     refresh.set_defaults(func=cmd_origin_refresh, write=True)

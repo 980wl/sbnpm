@@ -78,7 +78,7 @@ Reality 主端口与备用端口不能与 HTTPS 握手入口使用同一个 TCP 
 
 ## 查看运行版本与节点二维码
 
-输入 `sb` 后，菜单顶部显示脚本版本 `v2.9` 及 systemd 主进程实际运行的 sing-box 版本。服务停止时显示「未运行」。选择 **2**，VLESS Reality、Hysteria2 和 TUIC v5 的主端口节点分别显示链接和二维码。用客户端的扫码导入功能扫描对应二维码。二维码包含与链接相同的节点凭据，在 VPS 上由 `qrencode` 生成。终端较窄时可加宽窗口；也可以复制链接导入。
+输入 `sb` 后，菜单顶部显示脚本版本 `v2.10` 及 systemd 主进程实际运行的 sing-box 版本。服务停止时显示「未运行」。选择 **2**，VLESS Reality、Hysteria2 和 TUIC v5 的主端口节点分别显示链接和二维码。用客户端的扫码导入功能扫描对应二维码。二维码包含与链接相同的节点凭据，在 VPS 上由 `qrencode` 生成。终端较窄时可加宽窗口；也可以复制链接导入。
 
 ```bash
 sudo sbnpm nodes --qr
@@ -178,6 +178,27 @@ sudo sbnpm tuic-landing
 
 # 清除落地，TUIC 恢复直连
 sudo sbnpm tuic-landing --clear
+```
+
+## HTTP 代理（菜单 17 / `http-proxy`）
+
+在本机生成一个带账号密码认证的纯 HTTP 代理入站，流量直连出去（内网拦截规则同样生效），可拿去当其他机器的落地或浏览器代理。账号固定 `sbnpm`，密码自动生成 24 位随机，生成后显示可直接复制的 `http://sbnpm:密码@域名:端口` 一行。默认端口 55669，生成时可改。配置存 state.json，重新安装沿用，卸载清除。账号密码是明文传输，端口暴露在公网会被扫描，不要外泄密码，并记得在防火墙/安全组放行该 TCP 端口。
+
+```bash
+# 生成（默认端口 55669）
+sudo sbnpm http-proxy --enable
+
+# 指定端口生成；已生成时带新端口就是改端口，密码不变
+sudo sbnpm http-proxy --enable --port 18080
+
+# 查看当前连接信息，不带参数就是查看
+sudo sbnpm http-proxy
+
+# 重生成密码
+sudo sbnpm http-proxy --regen
+
+# 关闭
+sudo sbnpm http-proxy --disable
 ```
 
 ## 状态与维护
