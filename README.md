@@ -78,7 +78,7 @@ Reality 主端口与备用端口不能与 HTTPS 握手入口使用同一个 TCP 
 
 ## 查看运行版本与节点二维码
 
-输入 `sb` 后，菜单顶部显示脚本版本 `v2.10` 及 systemd 主进程实际运行的 sing-box 版本。服务停止时显示「未运行」。选择 **2**，VLESS Reality、Hysteria2 和 TUIC v5 的主端口节点分别显示链接和二维码。用客户端的扫码导入功能扫描对应二维码。二维码包含与链接相同的节点凭据，在 VPS 上由 `qrencode` 生成。终端较窄时可加宽窗口；也可以复制链接导入。
+输入 `sb` 后，菜单顶部显示脚本版本 `v3.1` 及 systemd 主进程实际运行的 sing-box 版本。服务停止时显示「未运行」。选择 **2**，VLESS Reality、Hysteria2 和 TUIC v5 的主端口节点分别显示链接和二维码。用客户端的扫码导入功能扫描对应二维码。二维码包含与链接相同的节点凭据，在 VPS 上由 `qrencode` 生成。终端较窄时可加宽窗口；也可以复制链接导入。
 
 ```bash
 sudo sbnpm nodes --qr
@@ -161,26 +161,31 @@ sudo sbnpm listen-mode ::
 sudo sbnpm listen-mode 0.0.0.0
 ```
 
-## TUIC 落地节点（菜单 16 / `tuic-landing`）
+## TUIC / Reality 落地节点（菜单 16、17 / `tuic-landing`、`reality-landing`）
 
-给 TUIC 节点加一个 HTTP 或 SOCKS5 落地：TUIC 进来的流量改走该落地出站，Reality 和 Hysteria2 仍直连，内网拦截规则保持优先。客户端链接不变，不用重新导出。设置时只校验地址格式，不联网验证，直接保存；落地不通时 TUIC 流量会直接失败，不再提示。落地配置存 state.json，重新安装沿用，卸载清除；安装时也可用 `--tuic-landing` 直接带上。
+给 TUIC 或 Reality 节点各加一个 HTTP 或 SOCKS5 落地：对应入站进来的流量改走该落地出站，两个落地相互独立，可以用不同的代理，也可以只设一个；Hysteria2 仍直连，内网拦截规则保持优先。客户端链接不变，不用重新导出。设置时只校验地址格式，不联网验证，直接保存；落地不通时对应流量会直接失败，不再提示。落地配置存 state.json，重新安装沿用，卸载清除；安装时也可用 `--tuic-landing`、`--reality-landing` 直接带上。
 
 ```bash
-# 设置落地（带账号密码或不带都行）
+# 设置 TUIC 落地（带账号密码或不带都行）
 sudo sbnpm tuic-landing http://user:pass@1.2.3.4:1080
 sudo sbnpm tuic-landing socks5://1.2.3.4:1080
+
+# 设置 Reality 落地，格式一样
+sudo sbnpm reality-landing socks5://1.2.3.4:1080
 
 # 密码里含 : ; @ 这类字符时用单引号包起来，单引号里的内容按原样取
 sudo sbnpm tuic-landing http://user:'p:a;ss'@1.2.3.4:1080
 
 # 查看当前落地，不带地址就是查看
 sudo sbnpm tuic-landing
+sudo sbnpm reality-landing
 
-# 清除落地，TUIC 恢复直连
+# 清除落地，恢复直连
 sudo sbnpm tuic-landing --clear
+sudo sbnpm reality-landing --clear
 ```
 
-## HTTP 代理（菜单 17 / `http-proxy`）
+## HTTP 代理（菜单 18 / `http-proxy`）
 
 在本机生成一个带账号密码认证的纯 HTTP 代理入站，流量直连出去（内网拦截规则同样生效），可拿去当其他机器的落地或浏览器代理。账号固定 `sbnpm`，密码自动生成 24 位随机，生成后显示可直接复制的 `http://sbnpm:密码@域名:端口` 一行。默认端口 55669，生成时可改。配置存 state.json，重新安装沿用，卸载清除。账号密码是明文传输，端口暴露在公网会被扫描，不要外泄密码，并记得在防火墙/安全组放行该 TCP 端口。
 

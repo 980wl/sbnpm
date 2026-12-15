@@ -27,7 +27,7 @@ import time
 import urllib.parse
 import uuid
 
-SCRIPT_VERSION = 'v2.10'
+SCRIPT_VERSION = 'v3.1'
 BASE = Path('/etc/sbnpm')
 CFG = BASE / 'config.json'
 STATE = BASE / 'state.json'
@@ -605,8 +605,8 @@ def landing_display(landing: dict) -> str:
     return f"{landing['type']}://{landing['server']}:{landing['server_port']}"
 
 
-def landing_outbound(landing: dict) -> dict:
-    outbound = {'type': landing['type'], 'tag': 'landing', 'server': landing['server'],
+def landing_outbound(landing: dict, tag: str = 'landing') -> dict:
+    outbound = {'type': landing['type'], 'tag': tag, 'server': landing['server'],
                 'server_port': landing['server_port']}
     if landing['type'] == 'socks':
         outbound['version'] = '5'
@@ -891,6 +891,10 @@ def make_config(s: dict) -> dict:
     if landing:
         outbounds.append(landing_outbound(landing))
         rules.append({'inbound': 'tuic-v5', 'outbound': 'landing'})
+    reality_landing = s.get('reality_landing')
+    if reality_landing:
+        outbounds.append(landing_outbound(reality_landing, tag='reality-landing'))
+        rules.append({'inbound': 'vless-reality-vision', 'outbound': 'reality-landing'})
     inbounds = [vless_in, hy2_in, tuic_in]
     http_proxy = s.get('http_proxy')
     if http_proxy:
@@ -1472,6 +1476,11 @@ def cmd_reinstall(args):
         s['tuic_landing'] = landing
     elif old and old.get('tuic_landing'):
         s['tuic_landing'] = old['tuic_landing']
+    reality_landing_arg = getattr(args, 'reality_landing', None)
+    if reality_landing_arg:
+        s['reality_landing'] = parse_landing_url(reality_landing_arg)
+    elif old and old.get('reality_landing'):
+        s['reality_landing'] = old['reality_landing']
     if old and old.get('http_proxy'):
         s['http_proxy'] = old['http_proxy']
     cert_mode = getattr(args, 'cert_mode', 'auto')
@@ -1571,6 +1580,9 @@ def cmd_install(args):
     if landing_arg:
         landing = parse_landing_url(landing_arg)
         s['tuic_landing'] = landing
+    reality_landing_arg = getattr(args, 'reality_landing', None)
+    if reality_landing_arg:
+        s['reality_landing'] = parse_landing_url(reality_landing_arg)
     cert, key, source = choose_source(args.cert_mode, domain, npms, args.email)
     s['origin'] = select_origin(args, domain, npms, source)
     check_port_plan(s, containers=containers)
@@ -1723,7 +1735,7 @@ def show_ports(s):
     if s.get('hy2_obfs') or (s.get('hy2_up_mbps') and s.get('hy2_down_mbps')):
         show_udp_profile(s)
     if s.get('http_proxy'):
-        print(f'http    TCP 主端口 {s["http_proxy"]["port"]}（HTTP 代理，菜单 17 查看连接信息）')
+        print(f'http    TCP 主端口 {s["http_proxy"]["port"]}（HTTP 代理，菜单 18 查看连接信息）')
 
 
 def print_qr(qrencode: str, link: str, label: str):
@@ -1805,29 +1817,37 @@ def write_hop_profile(s: dict):
         path.unlink(missing_ok=True)
 
 
-def cmd_tuic_landing(args):
+def _cmd_landing(args, state_key: str, label: str):
     old = read_state()
     if getattr(args, 'clear', False) or (args.url is not None and not args.url.strip()):
-        if 'tuic_landing' not in old:
-            print('TUIC 落地节点本来就没设置。')
+        if state_key not in old:
+            print(f'{label} 落地节点本来就没设置。')
             return
-        s = {k: v for k, v in old.items() if k != 'tuic_landing'}
+        s = {k: v for k, v in old.items() if k != state_key}
         activate(s, old)
-        print('已清除 TUIC 落地节点，TUIC 流量恢复直连。')
+        print(f'已清除 {label} 落地节点，{label} 流量恢复直连。')
         return
     if args.url is None:
-        landing = old.get('tuic_landing')
+        landing = old.get(state_key)
         if landing:
-            print(f'当前 TUIC 落地节点：{landing_display(landing)}')
+            print(f'当前 {label} 落地节点：{landing_display(landing)}')
         else:
-            print('当前 TUIC 未设置落地节点，流量直连。')
+            print(f'当前 {label} 未设置落地节点，流量直连。')
         return
     landing = parse_landing_url(args.url)
-    if old.get('tuic_landing') == landing:
-        print('TUIC 落地节点无变化。')
+    if old.get(state_key) == landing:
+        print(f'{label} 落地节点无变化。')
         return
-    activate({**old, 'tuic_landing': landing}, old)
-    print(f'TUIC 落地节点已设置为 {landing_display(landing)}，TUIC 流量改走该节点。')
+    activate({**old, state_key: landing}, old)
+    print(f'{label} 落地节点已设置为 {landing_display(landing)}，{label} 流量改走该节点。')
+
+
+def cmd_tuic_landing(args):
+    _cmd_landing(args, 'tuic_landing', 'TUIC')
+
+
+def cmd_reality_landing(args):
+    _cmd_landing(args, 'reality_landing', 'Reality')
 
 
 def http_proxy_url(s: dict) -> str:
@@ -1849,7 +1869,7 @@ def cmd_http_proxy(args):
         return
     if getattr(args, 'regen', False):
         if not current:
-            raise Error('HTTP 代理尚未生成，先用菜单 17 或 http-proxy --enable 生成。')
+            raise Error('HTTP 代理尚未生成，先用菜单 18 或 http-proxy --enable 生成。')
         proxy = {**current, 'password': secrets.token_urlsafe(18)}
         s = {**old, 'http_proxy': proxy}
         activate(s, old)
@@ -1874,7 +1894,7 @@ def cmd_http_proxy(args):
     if current:
         print(f'当前 HTTP 代理：{http_proxy_url(old)}')
     else:
-        print('HTTP 代理尚未生成。用菜单 17 或 http-proxy --enable 生成。')
+        print('HTTP 代理尚未生成。用菜单 18 或 http-proxy --enable 生成。')
 
 
 def cmd_hop_profile(args):
@@ -1943,7 +1963,8 @@ def cmd_menu():
         '14': ('重新安装（可选沿用原域名或更换新域名）', None),
         '15': ('切换监听模式（IPv4+IPv6 双栈 :: / 仅 IPv4 单栈 0.0.0.0）', None),
         '16': ('TUIC 落地节点设置（HTTP / SOCKS5）', None),
-        '17': ('生成 HTTP 代理（账号密码认证）', None),
+        '17': ('Reality 落地节点设置（HTTP / SOCKS5）', None),
+        '18': ('生成 HTTP 代理（账号密码认证）', None),
     }
     while True:
         print(f'\n=== sbnpm 设置 {SCRIPT_VERSION} ===')
@@ -2023,19 +2044,21 @@ def cmd_menu():
                 if mode_op in mode_map:
                     main(['listen-mode', mode_map[mode_op]])
                 continue
-            if picked == '16':
-                cur = read_state().get('tuic_landing')
+            if picked in ('16', '17'):
+                label = 'TUIC' if picked == '16' else 'Reality'
+                command = 'tuic-landing' if picked == '16' else 'reality-landing'
+                cur = read_state().get('tuic_landing' if picked == '16' else 'reality_landing')
                 if cur:
-                    print(f"当前 TUIC 落地节点：{landing_display(cur)}")
+                    print(f"当前 {label} 落地节点：{landing_display(cur)}")
                 else:
-                    print('当前 TUIC 未设置落地节点，流量直连。')
+                    print(f'当前 {label} 未设置落地节点，流量直连。')
                 url = input('落地地址（例如 socks5://用户名:密码@1.2.3.4:1080，密码含 : ; @ 时用单引号包起来，回车清除）：').strip()
                 if not url:
-                    main(['tuic-landing', '--clear'])
+                    main([command, '--clear'])
                 else:
-                    main(['tuic-landing', url])
+                    main([command, url])
                 continue
-            if picked == '17':
+            if picked == '18':
                 state = read_state()
                 cur = state.get('http_proxy')
                 if not cur:
@@ -2253,6 +2276,7 @@ def main(argv=None):
     install.add_argument('--hy2-port', type=int, default=DEFAULT_HY2_PORT, help='Hysteria2 主端口（默认 55667）')
     install.add_argument('--tuic-port', type=int, default=DEFAULT_TUIC_PORT, help='TUIC 主端口（默认 55668）')
     install.add_argument('--tuic-landing', help="TUIC 落地节点，例如 http://user:pass@1.2.3.4:1080；密码含 : ; @ 时用单引号包起来，如 http://user:'p:a;ss'@1.2.3.4:1080")
+    install.add_argument('--reality-landing', help="Reality 落地节点，格式同 --tuic-landing")
     for proto in PROTOCOLS:
         install.add_argument(f'--{proto}-extra', default='', help='备用端口，例如 30000,30100-30120')
     install.add_argument('--hop-interval', type=int, help='Hysteria2 端口跳跃间隔（秒，5–3600，默认 10）')
@@ -2274,6 +2298,7 @@ def main(argv=None):
     reinstall.add_argument('--hy2-port', type=int, help='Hysteria2 主端口（默认沿用现有或 55667）')
     reinstall.add_argument('--tuic-port', type=int, help='TUIC 主端口（默认沿用现有或 55668）')
     reinstall.add_argument('--tuic-landing', help='TUIC 落地节点，例如 http://user:pass@1.2.3.4:1080 或 socks5://1.2.3.4:1080（不填则沿用现有）')
+    reinstall.add_argument('--reality-landing', help='Reality 落地节点，格式同 --tuic-landing（不填则沿用现有）')
     for proto in PROTOCOLS:
         reinstall.add_argument(f'--{proto}-extra', default='', help='备用端口，例如 30000,30100-30120')
     reinstall.add_argument('--hop-interval', type=int, help='Hysteria2 端口跳跃间隔（秒，5–3600）')
@@ -2297,6 +2322,10 @@ def main(argv=None):
     landing_cmd.add_argument('url', nargs='?', help="落地地址，例如 http://user:pass@1.2.3.4:1080；密码含 : ; @ 时用单引号包起来，如 http://user:'p:a;ss'@1.2.3.4:1080")
     landing_cmd.add_argument('--clear', action='store_true', help='清除 TUIC 落地节点')
     landing_cmd.set_defaults(func=cmd_tuic_landing, write=True)
+    reality_landing_cmd = sub.add_parser('reality-landing', help='设置、查看或清除 Reality 落地节点（HTTP / SOCKS5）')
+    reality_landing_cmd.add_argument('url', nargs='?', help="落地地址，例如 http://user:pass@1.2.3.4:1080；密码含 : ; @ 时用单引号包起来，如 http://user:'p:a;ss'@1.2.3.4:1080")
+    reality_landing_cmd.add_argument('--clear', action='store_true', help='清除 Reality 落地节点')
+    reality_landing_cmd.set_defaults(func=cmd_reality_landing, write=True)
     http_cmd = sub.add_parser('http-proxy', help='生成、查看或关闭 HTTP 代理（账号密码认证）')
     http_cmd.add_argument('--enable', action='store_true', help='生成 HTTP 代理（已生成时可配合 --port 改端口）')
     http_cmd.add_argument('--port', type=int, help=f'HTTP 代理端口（默认 {DEFAULT_HTTP_PROXY_PORT}）')
