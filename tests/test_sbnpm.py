@@ -143,6 +143,25 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual([o['tag'] for o in plain['outbounds']], ['direct', 'block'])
         self.assertEqual(plain['route']['rules'], [{'ip_is_private': True, 'outbound': 'block'}])
 
+    def test_reality_landing_independent_from_tuic(self):
+        tuic = {'type': 'socks', 'server': '1.2.3.4', 'server_port': 1080}
+        reality = {'type': 'http', 'server': '5.6.7.8', 'server_port': 8080,
+                   'username': 'u', 'password': 'p'}
+        conf = sbnpm.make_config({**self.s, 'tuic_landing': tuic, 'reality_landing': reality})
+        self.assertEqual([o['tag'] for o in conf['outbounds']],
+                         ['direct', 'block', 'landing', 'reality-landing'])
+        self.assertEqual([o for o in conf['outbounds'] if o['tag'] == 'reality-landing'],
+                         [{'type': 'http', 'tag': 'reality-landing', 'server': '5.6.7.8',
+                           'server_port': 8080, 'username': 'u', 'password': 'p'}])
+        self.assertEqual(conf['route']['rules'],
+                         [{'ip_is_private': True, 'outbound': 'block'},
+                          {'inbound': 'tuic-v5', 'outbound': 'landing'},
+                          {'inbound': 'vless-reality-vision', 'outbound': 'reality-landing'}])
+        only_reality = sbnpm.make_config({**self.s, 'reality_landing': reality})
+        self.assertEqual(only_reality['route']['rules'],
+                         [{'ip_is_private': True, 'outbound': 'block'},
+                          {'inbound': 'vless-reality-vision', 'outbound': 'reality-landing'}])
+
     def test_uris(self):
         links = sbnpm.make_links(self.s)
         self.assertEqual(len(links), 3)
@@ -590,6 +609,27 @@ class LandingTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()):
             sbnpm.cmd_tuic_landing(SimpleNamespace(url=None, clear=True))
             self.assertNotIn('tuic_landing', activate.call_args.args[0])
+
+    def test_cmd_reality_landing_set_show_clear(self):
+        old = {'domain': 'node.example.com',
+               'reality_landing': {'type': 'socks', 'server': '9.9.9.9', 'server_port': 1080}}
+        with mock.patch.object(sbnpm, 'read_state', return_value=old), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            sbnpm.cmd_reality_landing(SimpleNamespace(url=None, clear=False))
+        self.assertIn('Reality 落地节点：socks://9.9.9.9:1080', out.getvalue())
+        with mock.patch.object(sbnpm, 'read_state', return_value={}), \
+             mock.patch.object(sbnpm, 'activate') as activate, \
+             contextlib.redirect_stdout(io.StringIO()):
+            sbnpm.cmd_reality_landing(SimpleNamespace(url='http://user:pass@5.6.7.8:8080', clear=False))
+            self.assertEqual(activate.call_args.args[0]['reality_landing'],
+                             {'type': 'http', 'server': '5.6.7.8', 'server_port': 8080,
+                              'username': 'user', 'password': 'pass'})
+            self.assertNotIn('tuic_landing', activate.call_args.args[0])
+        with mock.patch.object(sbnpm, 'read_state', return_value=old), \
+             mock.patch.object(sbnpm, 'activate') as activate, \
+             contextlib.redirect_stdout(io.StringIO()):
+            sbnpm.cmd_reality_landing(SimpleNamespace(url=None, clear=True))
+            self.assertNotIn('reality_landing', activate.call_args.args[0])
 
 
 class HttpProxyTests(unittest.TestCase):
